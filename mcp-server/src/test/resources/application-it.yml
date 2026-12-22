@@ -1,0 +1,17 @@
+# IT-конфигурация: демонстрация Toxiproxy-сценария fallback аудита.
+spring:
+  kafka:
+    bootstrap-servers: localhost:8742   # заведомо недоступный порт (через toxiproxy)
+audit:
+  topic: audit-events
+  args-max-length: 512
+  fallback:
+    enabled: true
+    file: build/audit-fallback-it.jsonl
+    send-timeout: 1s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus

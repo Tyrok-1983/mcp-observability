@@ -1,0 +1,24 @@
+# Real-профиль: реальная инфраструктура через внутренние DNS-имена общей сети portfolio-real.
+# Ни один адрес не хардкодится в Java-коде: всё через переменные окружения,
+# дефолтов нет — незаданное значение даст NOT_CONFIGURED, а не тихий неверный адрес.
+sources:
+  clickhouse:
+    url: ${CLICKHOUSE_URL}
+  prometheus:
+    url: ${PROMETHEUS_URL}
+  schema-registry:
+    url: ${SCHEMA_REGISTRY_URL}
+  trino:
+    url: ${TRINO_URL}
+  rag:
+    url: ${RAG_SERVICE_URL}
+  payment:
+    target: ${PAYMENT_GRPC_TARGET}
+
+spring:
+  kafka:
+    bootstrap-servers: ${AUDIT_KAFKA_BOOTSTRAP_SERVERS}
+
+audit:
+  # real: стыковка с audit-starter проекта 4 — тот же topic и формат событий
+  topic: audit-events

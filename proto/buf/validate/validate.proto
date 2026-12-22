@@ -1,0 +1,42 @@
+syntax = "proto2";
+
+// Компиляционный стаб buf.validate: минимально необходим для сборки proto-контракта.
+// Настоящие определения buf/validate/validate.proto поставляются buf-схемами
+// (bufbuild/protoc-gen-validate); при расхождении версий замените этот файл
+// файлом из buf-реестра проекта 9. Идентичность сохранена по пакету и номеру расширения.
+
+package buf.validate;
+
+option java_package = "dev.example.buf.validate";
+option java_outer_classname = "ValidateProto";
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.FieldOptions {
+  optional FieldRules field = 1159;
+}
+
+message FieldRules {
+  optional StringRules string = 1;
+  optional Int64Rules int64 = 3;
+  optional Int32Rules int32 = 4;
+  optional RepeatedRules repeated = 18;
+}
+
+message StringRules {
+  optional uint64 min_len = 2;
+  repeated string in = 12;
+}
+
+message Int64Rules {
+  optional int64 gt = 5;
+}
+
+message Int32Rules {
+  optional int32 gt = 5;
+  optional int32 lte = 3;
+}
+
+message RepeatedRules {
+  optional uint64 min_items = 1;
+}

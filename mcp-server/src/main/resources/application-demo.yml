@@ -1,0 +1,10 @@
+# Demo-профиль: источники — demo-заглушки, payment — in-process stub.
+# Адреса источников не нужны (demo-бины их не читают), поэтому переопределяем
+# только то, что demo реально использует: Kafka и файл fallback аудита.
+spring:
+  kafka:
+    bootstrap-servers: ${AUDIT_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+audit:
+  fallback:
+    file: build/audit-fallback-demo.jsonl

@@ -1,0 +1,165 @@
+# Базовый конфиг: все адреса/таймауты/лимиты — через переменные окружения с дефолтами.
+# Значения НЕ хардкодятся в Java-коде: SourcesProperties берёт их только отсюда.
+spring:
+  application:
+    name: mcp-observability
+  # Виртуальные потоки (JEP 444): Tomcat держит параллельные запросы агента,
+  # пока каждый блокируется на вызовах локальной LLM по несколько секунд.
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DEMO_POSTGRES_URL:jdbc:postgresql://localhost:5432/observability}
+    username: ${DEMO_POSTGRES_USER:obs}
+    password: ${DEMO_POSTGRES_PASSWORD:obs}
+  kafka:
+    bootstrap-servers: ${AUDIT_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+server:
+  port: 8080
+
+springdoc:
+  api-docs:
+    path: /api-docs
+
+spring.ai:
+  ollama:
+    base-url: ${SPRING_AI_OLLAMA_BASE_URL:http://localhost:11434}
+    chat:
+      options:
+        model: ${AI_MODEL:qwen2.5:3b}
+
+# MCP-сервер
+mcp:
+  server:
+    name: mcp-observability
+    version: 1.0.0
+    type: SYNC
+
+# Агент-оркестратор: контроль автономного цикла и системный промпт.
+# {tools} — плейсхолдер: список тулов подставляется из ToolCatalog при старте запроса,
+# поэтому при добавлении нового тула промпт не разъедется с кодом.
+agent:
+  max-steps: 8
+  token-budget: 20000
+  system-prompt: |
+    Ты — MCP-агент наблюдаемости платёжной системы. Отвечай по-русски.
+    Доступные инструменты: {tools}.
+
+    Как ты работаешь на каждом шаге:
+    - Либо вызывай инструмент, либо давай финальный ответ. Не описывай SQL и действия
+      словами — передавай их аргументами вызова инструмента.
+    - Не задавай пользователю вопросов и не проси уточнений: вся информация о таблицах,
+      колонках и параметрах есть в описаниях инструментов. Если сомневаешься в именах
+      колонок — вызови read_schema.
+    - Если инструмент вернул ERROR — это не финал: исправь аргументы и вызови инструмент
+      снова. Сдаваться с ошибкой разрешено только после двух неудачных попыток.
+    - Схема действий: сначала понять, какие данные нужны, потом вызвать нужный инструмент,
+      потом дать финальный ответ по реальным данным из результата инструмента. Не выдумывай
+      данные: если результата тула в истории нет — данных у тебя нет.
+
+    Правила безопасности:
+    1. query_orders принимает только одиночный SELECT; любые модификации и вложенные
+       подзапросы запрещены.
+    2. Всегда добавляй FINAL и deleted = 0 к таблице payments:
+       SELECT ... FROM payments FINAL WHERE deleted = 0.
+    3. Если пользователь назвал пользователя, заказ или другой конкретный фильтр — он
+       ОБЯЗАТЕЛЬНО попадает в WHERE SQL. Пример: вопрос «платежи пользователя u-1»
+       требует SELECT ... FROM payments FINAL WHERE deleted = 0 AND user_id = 'u-1'.
+       Перечислять в ответе строки других пользователей — ошибка, даже если ты их видела.
+    4. create_payment требует idempotencyKey (UUID), генерируй его сам на следующий
+       логический платёж — не переиспользуй ключ из контекста.
+    5. Имена метрик — только из списка в описании query_metrics.
+    6. Таблицы agg — только с префиксом схемы catalog (описано в query_agg).
+    7. Статусы платежей — текстовые значения: PENDING, COMPLETED, FAILED, CANCELLED.
+       Например, «завершённые платежи» = status = 'COMPLETED'.
+    8. Описание каждого тула — источник истины по его параметрам и ограничениям.
+
+    Финальный ответ — только обычный русский текст: короткое вступление и перечень
+    найденных платежей. Не вставляй в ответ сырой JSON из результата инструмента,
+    не копируй поля status, data, message — перескажи данные словами.
+
+# Все источники наблюдаемости — только через properties (без дефолтов в Java)
+sources:
+  clickhouse:
+    url: ${CLICKHOUSE_URL:http://localhost:8123}
+    row-limit: 100
+    request-timeout: 5s
+  prometheus:
+    url: ${PROMETHEUS_URL:http://localhost:9090}
+    request-timeout: 3s
+    metric-names:
+      - payments_created_total
+      - payment_latency_seconds
+      - payment_errors_total
+  schema-registry:
+    url: ${SCHEMA_REGISTRY_URL:http://localhost:8081}
+    cache-ttl: 60s
+    request-timeout: 5s
+  trino:
+    url: ${TRINO_URL:jdbc:trino://localhost:8080}
+    user: analyst
+    query-timeout: 5s
+    catalog-prefix: catalog
+    max-rows: 100
+  rag:
+    url: ${RAG_SERVICE_URL:http://localhost:8082}
+    request-timeout: 5s
+    top-k: 5
+    max-top-k: 10
+    corpus:
+      - title: "PAYMENTS_API_GUIDE"
+        text: "create_payment требует idempotencyKey (UUID). Без ключа сервер возвращает IDEMPOTENCY_KEY_REQUIRED. Ретрай с тем же ключом возвращает прежний результат и не создаёт дубль. Валюты: RUB, USD, EUR."
+      - title: "ORDER_LIFECYCLE"
+        text: "Платёж проходит статусы PENDING, COMPLETED, FAILED, CANCELLED. Дедлайн gRPC-запроса задаётся свойством sources.payment.deadline."
+      - title: "METRICS_CATALOG"
+        text: "Разрешённые метрики: payments_created_total, payment_latency_seconds, payment_errors_total. Запросы к Prometheus идут через тул query_metrics."
+      - title: "SCHEMA_REGISTRY"
+        text: "Субъект orders-value находится на схеме v2, поле loyalty_id добавлено в v2. Схемы читаются тулом read_schema."
+      - title: "RUNBOOK"
+        text: "При деградации RAG агент обязан сообщить пользователю, что поиск по документам недоступен. Аудит-события пишутся в Kafka topic audit-events, при недоступности — в fallback-файл."
+  payment:
+    # real: host:port gRPC-сервера; demo: in-process
+    target: ${PAYMENT_GRPC_TARGET:payment-stub}
+    deadline: 2s
+    keepalive: 30s
+    allowed-currencies:
+      - RUB
+      - USD
+      - EUR
+    worker-delay: 300ms
+    stream-limit: 10
+
+# resilience4j: деградация RAG
+resilience4j:
+  circuitbreaker:
+    instances:
+      rag:
+        slidingWindowSize: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 30s
+  retry:
+    instances:
+      rag:
+        maxAttempts: 2
+        waitDuration: 200ms
+
+# Аудит: Kafka topic + fallback на JSONL с метрикой (DemoAuditBridge)
+audit:
+  topic: audit-events
+  args-max-length: 512
+  fallback:
+    enabled: true
+    file: build/audit-fallback.jsonl
+    send-timeout: 1s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus
+  tracing:
+    enabled: true
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}

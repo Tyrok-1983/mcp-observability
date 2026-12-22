@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package payment.v1;
+
+import "buf/validate/validate.proto";
+
+option java_multiple_files = true;
+option java_package = "dev.example.payment.v1";
+
+// Канонический контракт проекта 10. Источник истины — проект 9 (payment-grpc).
+// Это байт-в-байт копия; контроль целостности — ci/check-proto-sync.sh.
+service PaymentService {
+  rpc CreatePayment(CreatePaymentRequest) returns (CreatePaymentResponse);
+  rpc GetPayment(GetPaymentRequest) returns (Payment);
+  rpc StreamPayments(StreamPaymentsRequest) returns (stream Payment);
+  rpc CancelPayments(CancelPaymentsRequest) returns (CancelPaymentsResponse);
+}
+
+message CreatePaymentRequest {
+  string order_id = 1 [(buf.validate.field).string.min_len = 1];
+  string user_id = 2 [(buf.validate.field).string.min_len = 1];
+  int64 amount_minor = 3 [(buf.validate.field).int64.gt = 0];
+  string currency = 4 [(buf.validate.field).string = {
+    in: ["RUB", "USD", "EUR"]
+  }];
+  // Зарезервировано: мультиарендность (проект 9).
+  reserved 5;
+  reserved "tenant_code";
+}
+
+message CreatePaymentResponse {
+  string payment_id = 1;
+  PaymentStatus status = 2;
+}
+
+message GetPaymentRequest {
+  string payment_id = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message StreamPaymentsRequest {
+  string user_id = 1 [(buf.validate.field).string.min_len = 1];
+  int32 limit = 2 [(buf.validate.field).int32 = {gt: 0, lte: 100}];
+}
+
+message CancelPaymentsRequest {
+  repeated string payment_ids = 1 [(buf.validate.field).repeated.min_items = 1];
+}
+
+message CancelPaymentsResponse {
+  int32 cancelled = 1;
+}
+
+enum PaymentStatus {
+  PAYMENT_STATUS_UNSPECIFIED = 0;
+  PENDING = 1;
+  COMPLETED = 2;
+  FAILED = 3;
+  CANCELLED = 4;
+}
+
+message Payment {
+  string payment_id = 1;
+  string order_id = 2;
+  string user_id = 3;
+  int64 amount_minor = 4;
+  string currency = 5;
+  PaymentStatus status = 6;
+  string created_at = 7;
+}
+
+// Структурированные ошибки в trailers: error-info в detail Metadata.
+message ErrorInfo {
+  string reason = 1; // IDEMPOTENCY_KEY_REQUIRED | CURRENCY_NOT_SUPPORTED | QUEUE_FULL
+  string message = 2;
+}

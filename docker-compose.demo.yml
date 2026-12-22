@@ -1,0 +1,86 @@
+# Demo-профиль: всё локально, stub-сервисы, stub payment-сервер внутри приложения.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: observability
+      POSTGRES_USER: obs
+      POSTGRES_PASSWORD: obs
+    volumes:
+      - ./docker/stub-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U obs -d observability"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports: ["9092:9092"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686", "4318:4318"]
+
+  ollama:
+    image: ollama/ollama:latest
+    # Паттерн ollama-init: сначала поднимаем, потом тянем модель qwen2.5:3b
+    ports: ["11434:11434"]
+    volumes: ["ollama:/root/.ollama"]
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  ollama-init:
+    image: curlimages/curl:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: ["sh","-c"]
+    # Скрипт передаётся одним аргументом списком — строковая форма `command: |`
+    # разрезается compose по переводам строк, и sh -c получает обрывок до "do".
+    command:
+      - |
+        curl -s -X POST http://ollama:11434/api/pull -d '{"name":"qwen2.5:3b"}' && echo "OK: модель qwen2.5:3b загружена"
+
+  mcp-server:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      SPRING_AI_OLLAMA_BASE_URL: http://ollama:11434
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/observability
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+      jaeger:
+        condition: service_started
+    ports: ["8080:8080"]
+
+volumes:
+  ollama:

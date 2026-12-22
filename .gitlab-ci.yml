@@ -1,0 +1,22 @@
+stages: [proto-sync, verify]
+
+variables:
+  PAYMENT_PROTO_PATH: "../9-payment-grpc/src/main/proto/payment/v1/payment.proto"
+
+proto-sync:
+  stage: proto-sync
+  image: alpine:3.20
+  before_script: [apk add --no-cache bash]
+  script: [bash ci/check-proto-sync.sh]
+
+build:
+  stage: verify
+  image: eclipse-temurin:21-jdk
+  script:
+    - |
+      if [ -d audit-starter/.git ]; then
+        echo "Submodule audit-starter: включён, используем локальную сборку"
+      else
+        echo "Submodule не инициализирован — ожидаем артефакт audit-starter из репозитория"
+      fi
+    - ./mvnw -q -DskipTests package
