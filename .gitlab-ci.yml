@@ -19,4 +19,5 @@ build:
       else
         echo "Submodule не инициализирован — ожидаем артефакт audit-starter из репозитория"
       fi
+    - chmod +x mvnw
     - ./mvnw -q -DskipTests package
